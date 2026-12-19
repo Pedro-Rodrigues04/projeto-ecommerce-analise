@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dashboard de Vendas</title>
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+:root{--a9:#0b1f4d;--a7:#1d4ed8;--a5:#3b82f6;--a3:#93c5fd;--a1:#dbeafe;--bg:#eef4ff}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",Arial,sans-serif;background:var(--bg);color:var(--a9)}
+header{padding:28px 32px;color:#fff;background:linear-gradient(120deg,#0b1f4d,#1d4ed8,#3b82f6,#0b1f4d);background-size:300% 300%;animation:fluxo 12s ease infinite}
+@keyframes fluxo{0%{background-position:0 50%}50%{background-position:100% 50%}100%{background-position:0 50%}}
+header h1{margin:0 0 4px;font-size:28px}
+header p{margin:0;opacity:.85;font-size:13px}
+main{padding:20px 32px 90px;max-width:1200px;margin:auto}
+.barra{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:16px}
+.pill{border:0;padding:8px 16px;border-radius:20px;background:#fff;color:var(--a7);cursor:pointer;font-weight:600;box-shadow:0 2px 6px #1d4ed822;transition:.2s}
+.pill:hover{transform:translateY(-2px);background:var(--a1)}
+.pill.ativo{background:var(--a7);color:#fff}
+select{padding:7px 10px;border-radius:8px;border:1px solid var(--a3);color:var(--a9);background:#fff}
+.cartoes{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+.cartao{background:#fff;border-radius:14px;padding:16px 20px;border-left:5px solid var(--a5);box-shadow:0 4px 14px #1d4ed81f;transition:.25s;animation:entra .6s both}
+.cartao:hover{transform:translateY(-5px);box-shadow:0 10px 22px #1d4ed833}
+@keyframes entra{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.rot{font-size:13px;color:#5b6b8c}
+.val{font-size:27px;font-weight:700;color:var(--a7)}
+.grade{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:14px;margin-top:14px}
+.caixa{background:#fff;border-radius:14px;padding:16px;box-shadow:0 4px 14px #1d4ed81f;animation:entra .8s both}
+.caixa h3{margin:0 0 10px;font-size:16px}
+.larga{grid-column:1/-1}
+#detalhe{background:linear-gradient(135deg,#1d4ed8,#0b1f4d);color:#fff}
+#detalhe h3{font-size:20px}
+.mini{display:inline-block;margin:6px 10px 0 0;background:#ffffff22;padding:8px 14px;border-radius:10px}
+.balao{position:fixed;right:22px;bottom:22px;max-width:290px;background:var(--a9);color:#fff;padding:14px 16px;border-radius:16px 16px 4px 16px;box-shadow:0 8px 24px #0b1f4d66;font-size:14px;transition:opacity .5s,transform .5s;z-index:9}
+.balao.some{opacity:0;transform:translateY(10px)}
+.balao b{color:var(--a3)}
+.nota{font-size:12px;color:#5b6b8c;margin-top:14px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Dashboard de Vendas • E-commerce</h1>
+  <p>jan/2017 a ago/2018 · GMV sem frete · pedidos cancelados e indisponíveis ficam de fora</p>
+</header>
+<main>
+  <div class="barra"><span id="pills"></span> De <select id="de"></select> até <select id="ate"></select></div>
+  <div class="cartoes">
+    <div class="cartao"><div class="rot">GMV</div><div class="val" id="k-gmv">-</div></div>
+    <div class="cartao" style="animation-delay:.1s"><div class="rot">Pedidos</div><div class="val" id="k-ped">-</div></div>
+    <div class="cartao" style="animation-delay:.2s"><div class="rot">Ticket médio</div><div class="val" id="k-tic">-</div></div>
+    <div class="cartao" style="animation-delay:.3s"><div class="rot">Clientes (soma dos meses)</div><div class="val" id="k-cli">-</div></div>
+  </div>
+  <div class="grade">
+    <div class="caixa larga" id="detalhe"></div>
+    <div class="caixa larga"><h3 id="t-mensal"></h3><canvas id="c-mensal" height="90"></canvas></div>
+    <div class="caixa"><h3>GMV por região (clique)</h3><canvas id="c-share"></canvas></div>
+    <div class="caixa"><h3>Ticket médio por região (clique)</h3><canvas id="c-ticket"></canvas></div>
+    <div class="caixa larga"><h3 id="t-estados"></h3><canvas id="c-estados" height="80"></canvas></div>
+  </div>
+  <p class="nota">Clique nos botões, na rosca ou nas barras para filtrar por região. Clientes = soma dos meses: quem comprou em mais de um mês conta mais de uma vez.</p>
+</main>
+<div class="balao" id="balao"></div>
+
+<script>
+const REG = ["Norte", "Nordeste", "Centro-Oeste", "Sudeste", "Sul"];
+const AZ = ["#0b1f4d", "#1d4ed8", "#3b82f6", "#60a5fa", "#93c5fd"];
+let dados = [], sel = null, de = "", ate = "", gr = {}, ins = [], ii = 1;
+
+const $ = id => document.getElementById(id);
+const R$ = v => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const N = v => Math.round(v).toLocaleString("pt-BR");
+const zero = { gmv: 0, pedidos: 0, itens: 0, clientes: 0 };
+
+function agrupar(lista, chave) {
+  const g = {};
+  lista.forEach(x => {
+    const a = g[x[chave]] || (g[x[chave]] = { gmv: 0, pedidos: 0, itens: 0, clientes: 0 });
+    a.gmv += x.gmv; a.pedidos += x.pedidos; a.itens += x.itens; a.clientes += x.clientes;
+  });
+  return g;
+}
+const soma = l => l.reduce((a, x) => ({ gmv: a.gmv + x.gmv, pedidos: a.pedidos + x.pedidos, itens: a.itens + x.itens, clientes: a.clientes + x.clientes }), zero);
+
+function animar(id, v, formato) {
+  const e = $(id), ini = e._v || 0, t0 = performance.now();
+  e._v = v;
+  (function passo(t) {
+    const k = Math.min((t - t0) / 700, 1);
+    e.textContent = formato(ini + (v - ini) * k);
+    if (k < 1) requestAnimationFrame(passo);
+  })(t0);
+}
+
+function escolher(r) { sel = (r === "Todas" || r === sel) ? null : r; atualizar(); }
+
+function desenhar(id, tipo, rotulos, valores, cores, extra = {}) {
+  if (gr[id]) {
+    const d = gr[id].data;
+    d.labels = rotulos; d.datasets[0].data = valores; d.datasets[0].backgroundColor = cores;
+    gr[id].update();
+    return;
+  }
+  const linha = tipo === "line";
+  gr[id] = new Chart($("c-" + id), {
+    type: tipo,
+    data: { labels: rotulos, datasets: [{ data: valores, backgroundColor: cores, borderColor: linha ? "#1d4ed8" : "#fff", borderWidth: linha ? 3 : 2, fill: linha, tension: 0.35, pointRadius: linha ? 4 : 0, borderRadius: 6 }] },
+    options: {
+      indexAxis: extra.h ? "y" : "x",
+      cutout: "60%",
+      animation: { duration: 900, easing: "easeOutQuart" },
+      plugins: {
+        legend: { display: tipo === "doughnut", position: "bottom" },
+        tooltip: { backgroundColor: "#0b1f4d", padding: 12, callbacks: { label: c => " " + R$(c.raw) } }
+      },
+      scales: tipo === "doughnut" ? {} : { [extra.h ? "x" : "y"]: { beginAtZero: true, ticks: { callback: v => N(v) } } },
+      onClick: (e, el) => { if (extra.clique && el.length) escolher(REG[el[0].index]); },
+      onHover: (e, el) => { e.native.target.style.cursor = extra.clique && el.length ? "pointer" : "default"; }
+    }
+  });
+}
+
+function atualizar() {
+  const base = dados.filter(x => x.mes >= de && x.mes <= ate);
+  const f = sel ? base.filter(x => x.regiao === sel) : base;
+  const t = soma(f);
+  animar("k-gmv", t.gmv, R$);
+  animar("k-ped", t.pedidos, N);
+  animar("k-tic", t.pedidos ? t.gmv / t.pedidos : 0, R$);
+  animar("k-cli", t.clientes, N);
+
+  $("pills").innerHTML = ["Todas", ...REG].map(r =>
+    `<button class="pill ${(r === "Todas" && !sel) || r === sel ? "ativo" : ""}" onclick="escolher('${r}')">${r}</button>`).join(" ");
+
+  const pr = agrupar(base, "regiao"), pm = agrupar(f, "mes"), pe = agrupar(f, "estado");
+  const meses = Object.keys(pm).sort();
+  const cor = REG.map((r, i) => !sel || r === sel ? AZ[i] : "#cfdcf5");
+
+  $("t-mensal").textContent = "Evolução mensal do GMV · " + (sel || "Brasil");
+  $("t-estados").textContent = "Top 8 estados por GMV · " + (sel || "Brasil");
+  desenhar("mensal", "line", meses, meses.map(m => pm[m].gmv), "rgba(59,130,246,.18)");
+  desenhar("share", "doughnut", REG, REG.map(r => pr[r] ? pr[r].gmv : 0), cor, { clique: true });
+  desenhar("ticket", "bar", REG, REG.map(r => pr[r] && pr[r].pedidos ? pr[r].gmv / pr[r].pedidos : 0), cor, { clique: true });
+  const top = Object.entries(pe).sort((a, b) => b[1].gmv - a[1].gmv).slice(0, 8);
+  desenhar("estados", "bar", top.map(x => x[0]), top.map(x => x[1].gmv), top.map(() => "#3b82f6"), { h: true });
+
+  const totalGeral = soma(base).gmv;
+  if (sel) {
+    const g = pr[sel] || zero;
+    $("detalhe").innerHTML = `<h3>Região ${sel}</h3>
+      <span class="mini">Participação no GMV: <b>${(g.gmv / totalGeral * 100).toFixed(1)}%</b></span>
+      <span class="mini">GMV: <b>${R$(g.gmv)}</b></span>
+      <span class="mini">Pedidos: <b>${N(g.pedidos)}</b></span>
+      <span class="mini">Ticket médio: <b>${R$(g.pedidos ? g.gmv / g.pedidos : 0)}</b></span>
+      <span class="mini">Preço médio do item: <b>${R$(g.itens ? g.gmv / g.itens : 0)}</b></span>
+      <span class="mini">Itens por pedido: <b>${g.pedidos ? (g.itens / g.pedidos).toFixed(2) : 0}</b></span>`;
+  } else {
+    $("detalhe").innerHTML = "<h3>Visão geral do Brasil</h3>Clique em uma região para ver os detalhes dela.";
+  }
+
+  if (meses.length) {
+    const melhor = meses.reduce((a, b) => pm[b].gmv > pm[a].gmv ? b : a);
+    const lider = REG.reduce((a, b) => (pr[b] ? pr[b].gmv : 0) > (pr[a] ? pr[a].gmv : 0) ? b : a);
+    const maiorTic = REG.reduce((a, b) => (pr[b] ? pr[b].gmv / pr[b].pedidos : 0) > (pr[a] ? pr[a].gmv / pr[a].pedidos : 0) ? b : a);
+    ins = [
+      `Melhor mês${sel ? " em " + sel : ""}: <b>${melhor}</b>, com <b>${R$(pm[melhor].gmv)}</b>.`,
+      `A região que mais vende é <b>${lider}</b>, com <b>${(pr[lider].gmv / totalGeral * 100).toFixed(0)}%</b> do GMV.`,
+      `O maior ticket médio está no <b>${maiorTic}</b>: <b>${R$(pr[maiorTic].gmv / pr[maiorTic].pedidos)}</b>.`,
+      `Em média, cada pedido leva só <b>${(t.itens / t.pedidos).toFixed(2)}</b> item${sel ? " em " + sel : ""}.`
+    ];
+  } else {
+    ins = ["Nenhum dado nesse período."];
+  }
+  $("balao").innerHTML = ins[0]; ii = 1;
+}
+
+Papa.parse("base_dashboard.csv", {
+  download: true, header: true, dynamicTyping: true,
+  complete: function (r) {
+    dados = r.data.filter(l => l.mes);
+    const meses = [...new Set(dados.map(x => x.mes))].sort();
+    ["de", "ate"].forEach(id => $(id).innerHTML = meses.map(m => `<option>${m}</option>`).join(""));
+    de = meses[0]; ate = meses[meses.length - 1];
+    $("de").value = de; $("ate").value = ate;
+    $("de").onchange = e => { de = e.target.value; atualizar(); };
+    $("ate").onchange = e => { ate = e.target.value; atualizar(); };
+    atualizar();
+    setInterval(() => {
+      const b = $("balao");
+      b.classList.add("some");
+      setTimeout(() => { b.innerHTML = ins[ii++ % ins.length]; b.classList.remove("some"); }, 500);
+    }, 5000);
+  }
+});
+</script>
+</body>
+</html>
